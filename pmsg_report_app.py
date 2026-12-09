@@ -1782,11 +1782,11 @@ def upload_report(link, password, path, log=None):
     answer = dashboard_call(link, {"password": password, "action": "upload", "name": os.path.basename(path),
                                    "data": base64.b64encode(blob).decode("ascii")})
     updated, left = answer.get("updated") or [], answer.get("left") or []
-    log(f"Dashboard updated: {len(updated)} tabs loaded" + (f" ({', '.join(updated)})" if updated else ""))
+    log(answer.get("message") or (f"Dashboard updated: {len(updated)} report parts saved" + (f" ({', '.join(updated)})" if updated else "")))
     if answer.get("added"):
-        log("  New tabs added to the sheet: " + ", ".join(answer["added"]))
+        log("  New report parts added: " + ", ".join(answer["added"]))
     if left:
-        log("  Tabs not in the report, left as they were: " + ", ".join(left))
+        log("  Not in this report, left as they were: " + ", ".join(left))
     if answer.get("replaced"):
         log("  An earlier report of the same date in the Drive folder was moved to the bin")
     return answer

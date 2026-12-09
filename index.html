@@ -133,6 +133,19 @@ main { padding-top: 22px; padding-bottom: 40px; display: grid; grid-template-col
   .btn.big { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* progress card for the upload (ProgressCard.html) */
+.upc{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(560px,calc(100% - 24px));z-index:60;background:#fff;border:1px solid #e7eaf0;
+  border-radius:16px;box-shadow:0 18px 40px -16px rgba(29,36,51,.35);padding:14px 16px 12px;font-family:inherit;color:#1d2433}
+.upc-top{display:flex;align-items:baseline;gap:10px}.upc-top b{flex:1;font-size:15px}
+.upc-pct{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.upc-bar{margin-top:8px;height:10px;border-radius:99px;background:#eef0f5;overflow:hidden}
+.upc-bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--t1,#E8894A),var(--t2,#F5B98C));transition:width .3s}
+.upc-now{font-size:14px;margin-top:8px;min-height:20px}.upc-time{font-size:12.5px;color:#667085;margin-top:2px;font-variant-numeric:tabular-nums}
+.upc-steps{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.upc-steps li{font-size:12.5px;border-radius:999px;padding:3px 10px;background:#eef0f5;color:#667085}
+.upc-steps li.now{background:var(--tl,#FDEDE0);color:#1d2433;font-weight:600}.upc-steps li.ok{background:#eaf8f0;color:#1a8a4c}.upc-steps li.bad{background:#fff0ee;color:#b8352b}
+.upc.bad{border-color:#df4b3f}.upc-x{border:0;background:none;color:#667085;text-decoration:underline;cursor:pointer;font:inherit}
+@media (prefers-reduced-motion:reduce){.upc-bar i{transition:none}}
 </style>
 </head>
 <body>
@@ -215,6 +228,78 @@ main { padding-top: 22px; padding-bottom: 40px; display: grid; grid-template-col
   </form>
 </div>
 
+<div class="upc" id="upc" hidden role="status" aria-live="polite">
+  <div class="upc-top"><b id="upcTitle">Updating the dashboard</b><span class="upc-pct" id="upcPct">0%</span></div>
+  <div class="upc-bar"><i id="upcFill"></i></div>
+  <div class="upc-now" id="upcNow"></div><div class="upc-time" id="upcTime"></div>
+  <ul class="upc-steps" id="upcSteps"></ul>
+</div>
+<script>
+/* ProgressCard.html: progress of the upload, asked from the web app every 2 seconds */
+(function(){
+  function g(id){ return document.getElementById(id); }
+  function mmss(s){ s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2); }
+  function job(){ var a = "abcdefghijklmnopqrstuvwxyz0123456789", s = "j"; for (var i = 0; i < 19; i++) s += a.charAt(Math.floor(Math.random() * a.length)); return s; }
+  var U = null;
+  function paint(){
+    if (!U) return;
+    var n = U.steps.length, done = U.steps.filter(function(s){ return s.state === "ok" || s.state === "bad"; }).length;
+    U.shown = Math.max(U.shown, Math.min(1, (done + (U.cur >= 0 ? U.frac : 0)) / n));
+    var pct = Math.round(U.shown * 100);
+    g("upcPct").textContent = pct + "%"; g("upcFill").style.width = pct + "%";
+    if (U.cur >= 0) {
+      g("upcNow").textContent = "Step " + (U.cur + 1) + " of " + n + " · " + U.steps[U.cur].label + ": " + U.text;
+      g("upcTime").textContent = "Time so far " + mmss((Date.now() - U.t0) / 1000) + " · keep this page open";
+    }
+    var ul = g("upcSteps"); ul.textContent = "";
+    U.steps.forEach(function(s){
+      var li = document.createElement("li"); li.className = s.state;
+      li.textContent = (s.state === "ok" ? "✓ " : s.state === "bad" ? "✗ " : s.state === "now" ? "● " : "○ ") + s.label +
+        (s.state === "ok" ? " · " + mmss(s.secs) : s.state === "bad" ? " · not sent" : "");
+      ul.appendChild(li);
+    });
+  }
+  /** Sends the parts one after another. Each part: {label, body}. Resolves true when all were accepted. */
+  window.uploadWithProgress = function(url, parts){
+    U = {steps: parts.map(function(p){ return {label:p.label, state:"wait", secs:0}; }), t0:Date.now(), shown:0, cur:-1, frac:0, text:""};
+    var card = g("upc"); card.className = "upc"; card.hidden = false; g("upcTitle").textContent = "Updating the dashboard"; paint();
+    var allOk = true, chain = Promise.resolve();
+    parts.forEach(function(p, i){
+      chain = chain.then(function(){
+        var id = job(), t0 = Date.now(), last = null, asking = false, lastAsk = -9, st = U.steps[i];
+        U.cur = i; st.state = "now"; U.frac = 0; U.text = "sending to the database";
+        var h = setInterval(function(){
+          var secs = (Date.now() - t0) / 1000;
+          if (!asking && secs - lastAsk >= 2) { asking = true; lastAsk = secs;
+            fetch(url + "?api=progress&job=" + id + "&t=" + Date.now(), {cache:"no-store"}).then(function(r){ return r.ok ? r.json() : null; })
+              .then(function(a){ if (a && a.ok && a.step) last = a.step; }).catch(function(){}).then(function(){ asking = false; }); }
+          var est = 0.9 * (1 - Math.exp(-secs / 30));
+          U.frac = Math.max(U.frac, Math.min(0.98, last ? Math.max(last.f, Math.min(est, last.f + 0.08)) : est));
+          U.text = last && last.text ? last.text : (secs < 3 ? "sending to the database" : "the database is being updated");
+          paint();
+        }, 700);
+        return fetch(url + "?job=" + id, {method:"POST", body:p.body, headers:{"Content-Type":"text/plain;charset=utf-8"}, cache:"no-store"})
+          .then(function(r){ return r.text(); })
+          .then(function(t){ var a; try { a = JSON.parse(t); } catch (e) { a = {ok:false, message:"The database did not give a proper answer. The update may have stopped after 6 minutes; send again."}; } return a; },
+                function(){ return {ok:false, message:"No internet connection. Nothing was changed."}; })
+          .then(function(a){ clearInterval(h); st.state = a.ok ? "ok" : "bad"; st.secs = (Date.now() - t0) / 1000; U.cur = -1; if (!a.ok) allOk = false; p.answer = a; paint(); });
+      });
+    });
+    return chain.then(function(){
+      var total = (Date.now() - U.t0) / 1000;
+      if (allOk) U.shown = 1; paint();
+      card.className = "upc" + (allOk ? "" : " bad");
+      g("upcTitle").textContent = allOk ? "Dashboard updated" : "Not everything was sent";
+      g("upcNow").textContent = allOk ? "Open the dashboard to see the new figures." : parts.filter(function(p){ return p.answer && !p.answer.ok; }).map(function(p){ return p.label + ": " + (p.answer.message || "not accepted"); }).join(" · ");
+      g("upcTime").textContent = "Total time " + mmss(total) + " · ";
+      var x = document.createElement("button"); x.className = "upc-x"; x.textContent = "Close"; x.onclick = function(){ card.hidden = true; }; g("upcTime").appendChild(x);
+      U = null;
+      if (allOk) setTimeout(function(){ if (!U) card.hidden = true; }, 2500);    // done: closes by itself; a failure stays until closed
+      return allOk;
+    });
+  };
+})();
+</script>
 <script>
 'use strict';
 const CFG = window.PMSG_CONFIG || {};
@@ -326,7 +411,7 @@ async function callDashboard(payload) {
 $('#test').addEventListener('click', async () => {
   if (!password) { password = await askPassword(); if (!password) return; drawSend(); }
   const b = $('#test'); b.disabled = true; b.textContent = 'Checking…';
-  try { const a = await callDashboard({ password, action: 'check' }); say('Connected to the dashboard: sheet "' + (a.sheet || '?') + '".', 'ok'); flash('good', 'Connected', 'Link and password are right.'); }
+  try { const a = await callDashboard({ password, action: 'check' }); say('Connected to the dashboard.', 'ok'); flash('good', 'Connected', 'Link and password are right.'); }
   catch (e) { if (e.wrongPassword) { password = ''; drawSend(); } say('Dashboard test failed: ' + e.message, 'err'); flash('bad', 'Not connected', e.message); }
   finally { b.disabled = false; b.textContent = 'Test connection'; }
 });
@@ -443,14 +528,18 @@ async function afterReport(facts, bytes) {
   say('Excel report saved to your Downloads folder: ' + facts.name, 'ok');
   if (!running.sending) { finish(facts, null); return; }
   const r = running; r.uploading = true; $('#cancel').hidden = true;      // an upload under way cannot be stopped half-way
-  setStep('upload', 'now'); $('#detail').textContent = 'Sending to the dashboard (about a minute)…'; phaseProgress('upload', 0.15);
+  setStep('upload', 'now'); $('#detail').textContent = 'Sending to the dashboard: see the progress card at the bottom…'; phaseProgress('upload', 0.15);
   try {
     say('Sending ' + facts.name + ' (' + size(bytes.byteLength) + ') to the dashboard…');
-    const answer = await callDashboard({ password, action: 'upload', name: facts.name, data: await toBase64(blob) });
+    const part = { label: 'PMSG report', body: JSON.stringify({ password, action: 'upload', name: facts.name, data: await toBase64(blob) }) };
+    await uploadWithProgress(LINK, [part]);
     if (running !== r) return;
+    const answer = part.answer;
+    if (!answer || typeof answer.ok !== 'boolean') throw new Error('The dashboard link did not answer like the dashboard script. Check the link in config.js and that Upload.gs is deployed.');
+    if (!answer.ok) { const e = new Error(answer.error || answer.message || 'The dashboard refused the upload.'); e.wrongPassword = /Wrong upload password/.test(e.message); throw e; }
     const upd = answer.updated || [];
-    say('Dashboard updated: ' + upd.length + ' tabs loaded' + (upd.length ? ' (' + upd.join(', ') + ')' : ''), 'ok');
-    if (answer.left && answer.left.length) say('  Left as they were: ' + answer.left.join(', '));
+    say(answer.message || ('Dashboard updated: ' + upd.length + ' report parts saved'), 'ok');
+    if (answer.left && answer.left.length) say('  Not in this report, left as they were: ' + answer.left.join(', '));
     setStep('upload', 'done'); phaseProgress('upload', 1);
     if (running.tab && !running.tab.closed) running.tab.location.href = LINK; else running.openFailed = true;
     finish(facts, answer);

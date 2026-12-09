@@ -17,6 +17,13 @@ Downloads folder, sends it to the dashboard and opens the dashboard.
   Sub-Division: current stage, current stage with its sub-status, the six installation statuses,
   and subsidy disbursed. They load into the Google Sheet as two more sheets of the same names.
 
+## Progress while sending
+
+While the report is sent, a card at the bottom of the page shows the step the dashboard has reached
+(reading the report, checking the figures, saving the new figures), the percentage and the time so far.
+It needs the dashboard's Apps Script version 2.0 (Code.gs, Upload.gs, SafeUpload.gs). With an older
+version the bar still moves, on an estimate.
+
 ## Files
 
 | File | What it is |
