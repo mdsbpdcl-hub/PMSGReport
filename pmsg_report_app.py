@@ -1765,7 +1765,7 @@ def test_dashboard(link, password):
     if not password:
         raise UserError("No upload password was given (the one set in Upload.gs).")
     answer = dashboard_call(link, {"password": password, "action": "check"}, timeout=60)
-    return f"Connected: folder \"{answer.get('folder', '?')}\", sheet \"{answer.get('sheet', '?')}\""
+    return "Connected to the dashboard."
 
 
 def upload_report(link, password, path, log=None):
