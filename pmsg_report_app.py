@@ -18,13 +18,15 @@ sheet is a single plain table (a header row, then data: no titles or notes):
     Monthly, Weekly and Daily trend
     Pendency            pending cases by district, next step, who must act, and age
     Who has to act      the same for Bihar and each DISCOM
+    Ula_SBPDCL          ULA applications by sub-division: current stage, sub-status of the
+    Ula_NBPDCL          current stage, installation status and subsidy disbursed
 
 Each district is shown only under its own DISCOM. If an application's District column
 names a district of the other DISCOM, it is counted under the main district of its own
 supply division ("District not identified" when the division does not say).
 
-Only Regular applications are reported. A row whose Model column says ULA is left out of
-every count, table and date, as if it were not in the export. The log says how many were left out.
+The main sheets report Regular applications only. A row whose Model column says ULA is left
+out of them, as if it were not in the export; ULA rows are counted only in the two Ula_ sheets.
 
 Percentages, balances, ranks and totals are Excel formulas, so they follow if a
 target or figure is edited. The workbook holds counts only: no consumer name,
@@ -77,7 +79,7 @@ from collections import Counter, defaultdict
 from xml.sax.saxutils import escape
 
 APP_NAME = "PM Surya Ghar Report Maker"
-APP_VERSION = "3.0"
+APP_VERSION = "3.1"
 
 # ----------------------------------------------------------------------------
 # FIXED DASHBOARD SETTINGS  (fill these in once; then nobody has to type them in the app)
@@ -156,11 +158,23 @@ COLUMNS = {
     "giveup": "give-up subsidy (yes/no)",
     "section": ("section name", "section", "section office", "section office name", "sub-station name"),
     "model": "model",
+    "stage_sub": "sub status of current stage",
 }
-OPTIONAL = {"discom_name", "circle", "consumer_no", "rural_urban", "lat", "lon", "giveup", "section", "model"}
+OPTIONAL = {"discom_name", "circle", "consumer_no", "rural_urban", "lat", "lon", "giveup", "section", "model", "stage_sub"}
 # The Model column says Regular or ULA. Rows of these models are left out of everything.
 MODELS_LEFT_OUT = {"ula"}
 MODELS_KNOWN = {"regular"} | MODELS_LEFT_OUT
+
+# ULA sheets (Ula_SBPDCL, Ula_NBPDCL): counts by sub-division of ULA applications.
+ULA_STAGES = ["Application", "Feasibility", "Vendor Selection", "Upload Agreement", "Installation",
+              "Inspection", "Subsidy Request", "Subsidy Disbursal"]      # the portal's stage order
+ULA_SUB_ORDER = ["Pending", "Selected", "Return", "Hold", "Redeemed", "Not Redeemed", "Disbursed", "Give Up", "Rejected"]
+ULA_INSTALL = ["Installation Pending",
+               "Installation Completed but returned by consumer",
+               "Installation Completed and Consumer Acceptance Pending",
+               "Installation Completed but returned by discom",
+               "Installation Completed and Accepted by Consumer",
+               "Installation Completed but returned by REC"]
 FIELDS = list(COLUMNS)
 
 CHECKS = [
@@ -463,6 +477,8 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
     section_seen = False
     model_rows = defaultdict(Counter)             # file -> Model value as written -> rows
     no_model_column = []                          # files without a Model column
+    ula = {"SBPDCL": defaultdict(Counter), "NBPDCL": defaultdict(Counter)}   # discom -> office -> counts
+    ula_seen = set()
 
     def key_id(key):
         i = office_id.get(key)
@@ -550,12 +566,25 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
                 (app_no, app_date, cur_stage, next_stage, action_by, last_action, district, division,
                  subdivision, feas_status, feas_date, vendor_status, vendor_sel_date, vendor_id, agreement,
                  agreement_date, inst_status, inst_kw, inst_date, insp_status, sub_status, sub_date,
-                 sub_amount, discom_name, circle, consumer_no, rural_urban, lat, lon, giveup, section, model) = \
+                 sub_amount, discom_name, circle, consumer_no, rural_urban, lat, lon, giveup, section, model, stage_sub) = \
                     [row[i].strip() if i >= 0 else "" for i in idx]
 
                 if has_model:                                 # only Regular applications are reported
                     models[model] += 1
-                    if model.lower() in MODELS_LEFT_OUT:
+                    if model.lower() in MODELS_LEFT_OUT:      # ...ULA rows go to the Ula_ sheets only
+                        if app_no and app_no not in ula_seen:
+                            ula_seen.add(app_no)
+                            dn = discom_name.lower()
+                            d_ula = "NBPDCL" if "north" in dn else "SBPDCL" if "south" in dn else slot
+                            u = ula[d_ula][(tidy_name(district), tidy_name(circle), tidy_name(division), tidy_name(subdivision))]
+                            stage = re.sub(r"\s+", " ", cur_stage) or "Not stated"
+                            u["apps"] += 1
+                            u[("stage", stage)] += 1
+                            u[("sub", stage, re.sub(r"\s+", " ", stage_sub) or "Not stated")] += 1
+                            if inst_status:
+                                u[("inst", inst_status.lower())] += 1
+                            if sub_status.lower() == "subsidy released":
+                                u["subsidy"] += 1
                         continue
 
                 dn = discom_name.lower()
@@ -949,13 +978,24 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
     # ---- what the person should know
     facts = {"applications": apps_total, "as_of": as_of, "rows": len(out), "warnings": [],
              "has_section": section_seen, "discoms": sorted(rows_read), "files": files, "rows_read": dict(rows_read),
-             "ula_left_out": left_out}
+             "ula_left_out": left_out, "ula": ula}
     for d in sorted(rows_read):
         k = ("DISCOM", d, "", "", "", "")
         log(f"{d}: {indian(office[k][0])} applications, {indian(office[k][5])} installed, latest action {show(latest[d]) if d in latest else 'not found'}")
     warn = facts["warnings"].append
     if sum(left_out.values()):
-        log("ULA rows left out of the report: " + ", ".join(f"{slot} {indian(c)}" for slot, c in left_out.items()))
+        log("ULA rows left out of the regular sheets: " + ", ".join(f"{slot} {indian(c)}" for slot, c in left_out.items()))
+        log("ULA applications in the Ula_ sheets: " + ", ".join(f"{d} {indian(sum(u['apps'] for u in ula[d].values()))}" for d in ula))
+        odd_inst = Counter()
+        known_inst = {x.lower() for x in ULA_INSTALL}
+        for d in ula:
+            for u in ula[d].values():
+                for k, v in u.items():
+                    if isinstance(k, tuple) and k[0] == "inst" and k[1] not in known_inst:
+                        odd_inst[k[1]] += v
+        if odd_inst:
+            warn("ULA rows: Installation Status has wording that is not one of the six counted in the Ula_ sheets: "
+                 + ", ".join(f"'{v}' ({indian(n)} rows)" for v, n in odd_inst.most_common(6)) + ". These rows are not in any installation column.")
     if no_model_column:
         which = "SBPDCL and NBPDCL files have" if len(no_model_column) > 1 else f"{no_model_column[0]} file has"
         warn(f"The {which} no Model column, so ULA rows could not be left out: every row is counted there. "
@@ -1375,7 +1415,45 @@ def build_report(out, as_of, facts):
     act.freeze = "D2"
 
     sheets = [head, fun, dist, divn, subd] + ([sect] if facts["has_section"] else []) + [rec, rsum, mon, wk, dy, pen, act]
+    sheets += [ula_sheet(d, facts.get("ula", {}).get(d, {})) for d in ("SBPDCL", "NBPDCL")]
     return sheets
+
+
+def ula_sheet(discom, offices):
+    """Ula_SBPDCL / Ula_NBPDCL: ULA applications by sub-division. One row per sub-division, a total row last.
+    Columns: current stage, current stage with its sub-status, installation status, subsidy disbursed."""
+    sh = Sheet("Ula_" + discom)
+    seen_stages = {k[1] for u in offices.values() for k in u if isinstance(k, tuple) and k[0] == "stage"}
+    stages = ULA_STAGES + sorted(st for st in seen_stages if st.lower() not in {x.lower() for x in ULA_STAGES})
+    order = {st.lower(): i for i, st in enumerate(stages)}
+    sub_rank = {x.lower(): i for i, x in enumerate(ULA_SUB_ORDER)}
+    combos = sorted({(k[1], k[2]) for u in offices.values() for k in u if isinstance(k, tuple) and k[0] == "sub"},
+                    key=lambda p: (order.get(p[0].lower(), 99), sub_rank.get(p[1].lower(), 50), p[1]))
+
+    def stage_count(u, st):
+        return sum(v for k, v in u.items() if isinstance(k, tuple) and k[0] == "stage" and k[1].lower() == st.lower())
+
+    cols = ([("ULA applications", lambda u: u["apps"])]
+            + [(f"Current stage: {st}", lambda u, st=st: stage_count(u, st)) for st in stages]
+            + [(f"{st}: {sub}", lambda u, k=("sub", st, sub): u[k]) for st, sub in combos]
+            + [(x, lambda u, k=("inst", x.lower()): u[k]) for x in ULA_INSTALL]
+            + [("Subsidy disbursed", lambda u: u["subsidy"])])
+    heads = ["District", "Circle Name", "Division Name", "Sub-Division Name"]
+    sh.widths = [18, 16, 20, 22] + [13] * len(cols)
+    sh.add(*[c(h, "h") for h in heads + [h for h, _ in cols]])
+    sh.heights[1] = 60
+    keys = sorted(offices)
+    for k in keys:
+        u = offices[k]
+        sh.add(*([c(v, "t") for v in k] + [c(f(u), "n") for _, f in cols]))
+    first, last = 2, 1 + len(keys)
+    if keys:
+        sums = [sum(f(offices[k]) for k in keys) for _, f in cols]
+        sh.add(*([c(f"{discom} total", "tb")] + [c("", "tb")] * 3
+                 + [fx(f"SUM({xl_col(5 + i)}{first}:{xl_col(5 + i)}{last})", v, "nb") for i, v in enumerate(sums)]))
+        sh.filter = f"A1:{xl_col(4 + len(cols))}{last}"
+    sh.freeze = "E2"
+    return sh
 
 
 # ----------------------------------------------------------------------------
@@ -1828,7 +1906,7 @@ def run_gui():
     tk.Frame(root, height=px(4), bg=SUN).pack(fill="x")
 
     foot = tk.Label(root, bg=BG, fg=MUTED, font=F(9), anchor="w",
-                    text="Regular applications only: ULA rows are left out. Counts only: no consumer name, number, mobile, email or bank detail is written to the Excel file.")
+                    text="Main sheets: Regular applications only. ULA applications are counted in the Ula_SBPDCL and Ula_NBPDCL sheets. Counts only: no consumer name, number, mobile, email or bank detail is written to the Excel file.")
     foot.pack(side="bottom", fill="x", padx=px(20), pady=(0, px(8)))
     body = tk.Frame(root, bg=BG)
     body.pack(fill="both", expand=True, padx=px(18), pady=(px(14), px(6)))
@@ -2334,7 +2412,7 @@ def run_gui():
                             f"\n{len(facts['sheets'])} sheets  ·  {indian(facts['applications'])} applications"
                             f"  ·  data up to {facts['as_of']:%d %b %Y}")
                     ula = sum(facts.get("ula_left_out", {}).values())
-                    text += f"\nRegular applications only  ·  {indian(ula)} ULA rows left out"
+                    text += f"\nRegular applications in the main sheets  ·  {indian(ula)} ULA rows in the Ula_ sheets"
                     checks_found = len(facts["warnings"])
                     if checks_found:
                         text += f"\n{checks_found} point{'s' if checks_found > 1 else ''} to check: see the yellow lines in the log"

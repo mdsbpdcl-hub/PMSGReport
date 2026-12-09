@@ -472,7 +472,7 @@ function finish(facts, answer, sendError) {
   const factBox = el('div', { class: 'facts' },
     el('div', { class: 'fact' }, el('span', { text: 'Applications' }), el('b', { text: int(facts.applications) })),
     el('div', { class: 'fact' }, el('span', { text: 'Data up to' }), el('b', { text: facts.as_of || '-' })),
-    el('div', { class: 'fact' }, el('span', { text: 'ULA rows left out' }), el('b', { text: int(facts.ula) })));
+    el('div', { class: 'fact' }, el('span', { text: 'ULA rows (in Ula_ sheets)' }), el('b', { text: int(facts.ula) })));
   const text = sendError ? sendError : checks ? checks + ' point' + (checks > 1 ? 's' : '') + ' to check: see the highlighted lines in the log.' : '';
   const acts = el('div', { class: 'actions' }, el('button', { class: 'btn quiet small', type: 'button', text: 'Download Excel again', on: { click: () => download(r.blob, facts.name) } }),
     answer ? el('a', { class: 'btn small', href: LINK, target: '_blank', rel: 'noopener', text: r.openFailed ? 'Open dashboard' : 'Open dashboard again' }) : null);

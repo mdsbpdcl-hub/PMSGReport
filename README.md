@@ -10,6 +10,13 @@ Downloads folder, sends it to the dashboard and opens the dashboard.
 - Works in Chrome or Edge on a desktop or laptop. The first run fetches the report engine
   (about 10 MB), which takes about a minute; later runs start at once.
 
+## What the report holds
+
+- The main sheets count Regular applications only.
+- **Ula_SBPDCL** and **Ula_NBPDCL** count ULA applications by District, Circle, Division and
+  Sub-Division: current stage, current stage with its sub-status, the six installation statuses,
+  and subsidy disbursed. They load into the Google Sheet as two more sheets of the same names.
+
 ## Files
 
 | File | What it is |

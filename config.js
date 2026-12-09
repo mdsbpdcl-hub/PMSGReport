@@ -9,5 +9,5 @@ window.PMSG_CONFIG = {
   dashboardLink: "",
 
   // Change this number whenever you upload a new pmsg_report_app.py, so browsers fetch the new one.
-  engineVersion: "3.0",
+  engineVersion: "3.1",
 };
