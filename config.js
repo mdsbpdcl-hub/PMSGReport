@@ -9,5 +9,5 @@ window.PMSG_CONFIG = {
   dashboardLink: "https://script.google.com/macros/s/AKfycbyRFXpIG2w0pEFyvhadZkAeaER9rWhZF2Gs_QRBzAlaymHW4dMpKGl0eOIdzycHViEOTw/exec",
 
   // Change this number whenever you upload a new pmsg_report_app.py, so browsers fetch the new one.
-  engineVersion: "3.2",
+  engineVersion: "3.2.1",
 };

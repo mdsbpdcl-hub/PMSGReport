@@ -1689,7 +1689,12 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
             progress("build", 1.0, "Report laid out")
             progress("write", 0.0, "Writing Excel…")
         write_workbook(path, sheets, progress, cancel)
-        pending_path = write_ula_pending(facts.get("ula_pending") or [], as_of, out_dir)
+        pending_path, pending_problem = None, ""
+        if facts.get("ula_pending"):                  # a problem with this list never stops the report or the upload
+            try:
+                pending_path = write_ula_pending(facts["ula_pending"], as_of, out_dir)
+            except UserError as exc:
+                pending_problem = str(exc)
     except csv.Error as exc:
         line = getattr(where.get("reader"), "line_num", "?")
         raise UserError(f"{where.get('file', 'The file')} could not be read near line {line}: {exc}.\n"
@@ -1708,8 +1713,14 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
     for w in facts["warnings"]:
         log("CHECK: " + w)
     log(f"Saved {os.path.basename(path)}: {len(sheets)} sheets ({', '.join(facts['sheets'])})")
-    log(f"Saved {os.path.basename(pending_path)}: {indian(facts['pending_count'])} ULA consumers with installation completed "
-        "and consumer acceptance pending. It holds consumer details and phone numbers: it stays on this computer and is never sent.")
+    if pending_path:
+        log(f"Saved {os.path.basename(pending_path)}: {indian(facts['pending_count'])} ULA consumers with installation completed "
+            "and consumer acceptance pending. It holds consumer details and phone numbers: it stays on this computer and is never sent.")
+    elif pending_problem:
+        facts["warnings"].append("The list of ULA consumers awaiting acceptance was not saved: " + pending_problem)
+        log("CHECK: " + facts["warnings"][-1])
+    else:
+        log("No ULA consumers with installation completed and consumer acceptance pending in these files, so no list was made.")
     return path, facts
 
 
