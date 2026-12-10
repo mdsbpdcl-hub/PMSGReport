@@ -21,6 +21,10 @@ sheet is a single plain table (a header row, then data: no titles or notes):
     Ula_SBPDCL          ULA applications by sub-division: current stage, sub-status of the
     Ula_NBPDCL          current stage, installation status and subsidy disbursed
 
+A second file, PMSG_ULA_Acceptance_Pending_<date>.xlsx, lists each ULA consumer whose installation is
+completed and whose acceptance is pending (one sheet per DISCOM, with consumer name and phone number).
+It holds consumer details, so it is only saved on this computer and is never sent to the dashboard.
+
 Each district is shown only under its own DISCOM. If an application's District column
 names a district of the other DISCOM, it is counted under the main district of its own
 supply division ("District not identified" when the division does not say).
@@ -79,7 +83,7 @@ from collections import Counter, defaultdict
 from xml.sax.saxutils import escape
 
 APP_NAME = "PM Surya Ghar Report Maker"
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 
 # ----------------------------------------------------------------------------
 # FIXED DASHBOARD SETTINGS  (fill these in once; then nobody has to type them in the app)
@@ -159,8 +163,12 @@ COLUMNS = {
     "section": ("section name", "section", "section office", "section office name", "sub-station name"),
     "model": "model",
     "stage_sub": "sub status of current stage",
+    "consumer_name": "consumer name",
+    "ulb": "ulb/panchayat name",
+    "mobile": "mobile (masked)",
 }
-OPTIONAL = {"discom_name", "circle", "consumer_no", "rural_urban", "lat", "lon", "giveup", "section", "model", "stage_sub"}
+OPTIONAL = {"discom_name", "circle", "consumer_no", "rural_urban", "lat", "lon", "giveup", "section", "model", "stage_sub",
+            "consumer_name", "ulb", "mobile"}
 # The Model column says Regular or ULA. Rows of these models are left out of everything.
 MODELS_LEFT_OUT = {"ula"}
 MODELS_KNOWN = {"regular"} | MODELS_LEFT_OUT
@@ -169,6 +177,7 @@ MODELS_KNOWN = {"regular"} | MODELS_LEFT_OUT
 ULA_STAGES = ["Application", "Feasibility", "Vendor Selection", "Upload Agreement", "Installation",
               "Inspection", "Subsidy Request", "Subsidy Disbursal"]      # the portal's stage order
 ULA_SUB_ORDER = ["Pending", "Selected", "Return", "Hold", "Redeemed", "Not Redeemed", "Disbursed", "Give Up", "Rejected"]
+ULA_ACCEPTANCE_PENDING = "Installation Completed and Consumer Acceptance Pending"
 ULA_INSTALL = ["Installation Pending",
                "Installation Completed but returned by consumer",
                "Installation Completed and Consumer Acceptance Pending",
@@ -479,6 +488,7 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
     no_model_column = []                          # files without a Model column
     ula = {"SBPDCL": defaultdict(Counter), "NBPDCL": defaultdict(Counter)}   # discom -> office -> counts
     ula_seen = set()
+    ula_pending = []                              # ULA: installed, consumer acceptance pending (consumer details)
 
     def key_id(key):
         i = office_id.get(key)
@@ -566,7 +576,8 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
                 (app_no, app_date, cur_stage, next_stage, action_by, last_action, district, division,
                  subdivision, feas_status, feas_date, vendor_status, vendor_sel_date, vendor_id, agreement,
                  agreement_date, inst_status, inst_kw, inst_date, insp_status, sub_status, sub_date,
-                 sub_amount, discom_name, circle, consumer_no, rural_urban, lat, lon, giveup, section, model, stage_sub) = \
+                 sub_amount, discom_name, circle, consumer_no, rural_urban, lat, lon, giveup, section, model, stage_sub,
+                 consumer_name, ulb, mobile) = \
                     [row[i].strip() if i >= 0 else "" for i in idx]
 
                 if has_model:                                 # only Regular applications are reported
@@ -585,6 +596,9 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
                                 u[("inst", inst_status.lower())] += 1
                             if sub_status.lower() == "subsidy released":
                                 u["subsidy"] += 1
+                            if inst_status.lower() == ULA_ACCEPTANCE_PENDING.lower():   # consumer list (kept on this computer)
+                                ula_pending.append([d_ula, app_no, model, tidy_name(district), tidy_name(circle), tidy_name(division),
+                                                    tidy_name(subdivision), consumer_no.lstrip("'"), consumer_name, ulb, mobile, inst_status])
                         continue
 
                 dn = discom_name.lower()
@@ -978,7 +992,7 @@ def summarise(inputs, targets_path=None, progress=None, log=None, cancel=None, w
     # ---- what the person should know
     facts = {"applications": apps_total, "as_of": as_of, "rows": len(out), "warnings": [],
              "has_section": section_seen, "discoms": sorted(rows_read), "files": files, "rows_read": dict(rows_read),
-             "ula_left_out": left_out, "ula": ula}
+             "ula_left_out": left_out, "ula": ula, "ula_pending": ula_pending}
     for d in sorted(rows_read):
         k = ("DISCOM", d, "", "", "", "")
         log(f"{d}: {indian(office[k][0])} applications, {indian(office[k][5])} installed, latest action {show(latest[d]) if d in latest else 'not found'}")
@@ -1675,6 +1689,7 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
             progress("build", 1.0, "Report laid out")
             progress("write", 0.0, "Writing Excel…")
         write_workbook(path, sheets, progress, cancel)
+        pending_path = write_ula_pending(facts.get("ula_pending") or [], as_of, out_dir)
     except csv.Error as exc:
         line = getattr(where.get("reader"), "line_num", "?")
         raise UserError(f"{where.get('file', 'The file')} could not be read near line {line}: {exc}.\n"
@@ -1683,6 +1698,9 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
         raise UserError("The computer ran out of memory. Close other programs and try again, or run one DISCOM at a time.")
     facts["path"] = path
     facts["sheets"] = [sh.name for sh in sheets]
+    facts["pending_path"] = pending_path
+    facts["pending_count"] = len(facts.get("ula_pending") or [])
+    facts.pop("ula_pending", None)                # consumer details stay out of facts (and out of anything sent)
     for row in rows:                              # data checks are reported here, not in the workbook
         if row[0] == "check" and row[1] == "Bihar":
             log(f"Data check: {row[8]}: {indian(row[12])} applications")
@@ -1690,7 +1708,34 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
     for w in facts["warnings"]:
         log("CHECK: " + w)
     log(f"Saved {os.path.basename(path)}: {len(sheets)} sheets ({', '.join(facts['sheets'])})")
+    log(f"Saved {os.path.basename(pending_path)}: {indian(facts['pending_count'])} ULA consumers with installation completed "
+        "and consumer acceptance pending. It holds consumer details and phone numbers: it stays on this computer and is never sent.")
     return path, facts
+
+
+ULA_PENDING_HEADS = ["Application Number", "Model", "District", "Circle Name", "Division Name", "Sub-Division Name",
+                     "Consumer Number", "Consumer Name", "ULB/Panchayat Name", "Mobile (Masked)", "Installation Status"]
+
+
+def write_ula_pending(rows, as_of, out_dir):
+    """PMSG_ULA_Acceptance_Pending_<date>.xlsx: one sheet per DISCOM, one line per consumer whose ULA installation
+    is completed and whose acceptance is pending. Holds consumer details, so it is only saved, never uploaded."""
+    sheets = []
+    for d in ("SBPDCL", "NBPDCL"):
+        sh = Sheet(d)
+        sh.widths = [28, 9, 16, 16, 20, 22, 16, 26, 22, 14, 46]
+        sh.add(*[c(h, "h") for h in ULA_PENDING_HEADS])
+        sh.heights[1] = 34
+        mine = sorted((r[1:] for r in rows if r[0] == d), key=lambda r: (r[2], r[3], r[4], r[5], r[0]))
+        for r in mine:
+            sh.add(*[c(v, "t") for v in r])
+        if mine:
+            sh.filter = f"A1:K{len(mine) + 1}"
+        sh.freeze = "B2"
+        sheets.append(sh)
+    path = os.path.join(out_dir, f"PMSG_ULA_Acceptance_Pending_{as_of:%Y-%m-%d}.xlsx")
+    write_workbook(path, sheets)
+    return path
 
 
 # ----------------------------------------------------------------------------
@@ -2413,6 +2458,9 @@ def run_gui():
                             f"  ·  data up to {facts['as_of']:%d %b %Y}")
                     ula = sum(facts.get("ula_left_out", {}).values())
                     text += f"\nRegular applications in the main sheets  ·  {indian(ula)} ULA rows in the Ula_ sheets"
+                    if facts.get("pending_path"):
+                        text += (f"\nAlso saved: {os.path.basename(facts['pending_path'])}  ·  {indian(facts.get('pending_count', 0))} ULA consumers"
+                                 " awaiting acceptance (with phone numbers; kept on this computer only)")
                     checks_found = len(facts["warnings"])
                     if checks_found:
                         text += f"\n{checks_found} point{'s' if checks_found > 1 else ''} to check: see the yellow lines in the log"

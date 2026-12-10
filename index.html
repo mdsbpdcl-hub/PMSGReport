@@ -485,7 +485,7 @@ function onWorker(ev) {
     phaseProgress(m.phase, m.frac);
     if (m.text) $('#detail').textContent = m.text;
   } else if (m.type === 'error') finishError(m.text);
-  else if (m.type === 'done') afterReport(m.facts, m.bytes);
+  else if (m.type === 'done') afterReport(m.facts, m.bytes, m.pending);
 }
 
 /* ---------- run */
@@ -518,14 +518,17 @@ async function begin() {
   if (!worker) newWorker();
   worker.postMessage({ type: 'run', version: CFG.engineVersion || '', files: { ...files } });
 }
-async function afterReport(facts, bytes) {
+async function afterReport(facts, bytes, pending) {
   if (!running) return;
   const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   running.blob = blob; running.facts = facts;
+  // ULA consumers awaiting acceptance: consumer details and phone numbers, downloaded only from its own button, never sent
+  running.pending = pending ? new Blob([pending], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : null;
   ['SBPDCL', 'NBPDCL', 'build', 'write'].forEach((id) => { if (job.state[id] !== 'skip') setStep(id, 'done'); });
   phaseProgress('write', 1);
   download(blob, facts.name);
   say('Excel report saved to your Downloads folder: ' + facts.name, 'ok');
+  if (running.pending) say('ULA consumers awaiting acceptance: ' + int(facts.pending_count) + ' (with phone numbers). Download them with the button under the result; this list is never sent anywhere.');
   if (!running.sending) { finish(facts, null); return; }
   const r = running; r.uploading = true; $('#cancel').hidden = true;      // an upload under way cannot be stopped half-way
   setStep('upload', 'now'); $('#detail').textContent = 'Sending to the dashboard: see the progress card at the bottom…'; phaseProgress('upload', 0.15);
@@ -564,6 +567,8 @@ function finish(facts, answer, sendError) {
     el('div', { class: 'fact' }, el('span', { text: 'ULA rows (in Ula_ sheets)' }), el('b', { text: int(facts.ula) })));
   const text = sendError ? sendError : checks ? checks + ' point' + (checks > 1 ? 's' : '') + ' to check: see the highlighted lines in the log.' : '';
   const acts = el('div', { class: 'actions' }, el('button', { class: 'btn quiet small', type: 'button', text: 'Download Excel again', on: { click: () => download(r.blob, facts.name) } }),
+    r && r.pending ? el('button', { class: 'btn quiet small', type: 'button', text: 'Download ULA consumers awaiting acceptance (' + int(facts.pending_count) + ')',
+      on: { click: () => download(r.pending, facts.pending_name) } }) : null,
     answer ? el('a', { class: 'btn small', href: LINK, target: '_blank', rel: 'noopener', text: r.openFailed ? 'Open dashboard' : 'Open dashboard again' }) : null);
   flash(kind, title, text, el('div', {}, factBox, acts));
   say('Done in ' + $('#clock').textContent + '.', 'ok');

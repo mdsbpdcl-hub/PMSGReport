@@ -17,6 +17,14 @@ Downloads folder, sends it to the dashboard and opens the dashboard.
   Sub-Division: current stage, current stage with its sub-status, the six installation statuses,
   and subsidy disbursed. They load into the Google Sheet as two more sheets of the same names.
 
+## ULA consumers awaiting acceptance
+
+Each run also makes **PMSG_ULA_Acceptance_Pending_<date>.xlsx**: every ULA consumer whose installation
+is completed and whose acceptance is pending, with Application Number, Model, District, Circle,
+Division, Sub-Division, Consumer Number, Consumer Name, ULB/Panchayat, Mobile and Installation Status
+(one sheet per DISCOM). It holds consumer details, so the page offers it as a download button only;
+it is never sent to the dashboard or anywhere else.
+
 ## Progress while sending
 
 While the report is sent, a card at the bottom of the page shows the step the dashboard has reached

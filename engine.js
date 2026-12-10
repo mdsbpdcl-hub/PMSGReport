@@ -76,12 +76,16 @@ def _run():
     as_of = facts.get("as_of")
     return {"ok": True, "path": path, "name": path.rsplit("/", 1)[-1], "applications": int(facts.get("applications") or 0),
             "as_of": as_of.strftime("%d %b %Y") if as_of else "", "sheets": list(facts.get("sheets") or []),
-            "warnings": list(facts.get("warnings") or []), "ula": int(sum((facts.get("ula_left_out") or {}).values()))}
+            "warnings": list(facts.get("warnings") or []), "ula": int(sum((facts.get("ula_left_out") or {}).values())),
+            "pending_path": facts.get("pending_path") or "", "pending_name": (facts.get("pending_path") or "").rsplit("/", 1)[-1],
+            "pending_count": int(facts.get("pending_count") or 0)}
 json.dumps(_run())
 `));
     if (!answer.ok) { self.postMessage({ type: 'error', text: answer.error }); return; }
     const bytes = py.FS.readFile(answer.path);
-    self.postMessage({ type: 'done', facts: answer, bytes }, [bytes.buffer]);
+    // the ULA consumer list (names and phone numbers): handed to the page for download only, never sent anywhere
+    const pending = answer.pending_path ? py.FS.readFile(answer.pending_path) : null;
+    self.postMessage({ type: 'done', facts: answer, bytes, pending }, pending ? [bytes.buffer, pending.buffer] : [bytes.buffer]);
   } catch (e) {
     const text = String(e && e.message || e);
     let friendly = 'Something went wrong while making the report. ' + text.split('\n').filter(Boolean).slice(-1)[0];
