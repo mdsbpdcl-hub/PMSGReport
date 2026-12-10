@@ -218,6 +218,15 @@ main { padding-top: 22px; padding-bottom: 40px; display: grid; grid-template-col
   </div>
 </main>
 
+<div class="modal" id="cmd-modal" hidden role="dialog" aria-modal="true" aria-labelledby="cmd-title">
+  <div class="card">
+    <h2 id="cmd-title">Send to the CMD Cell?</h2>
+    <p class="sub">Do you want to send the pending consumer acceptance list to the CMD Cell?</p>
+    <p id="cmd-counts" style="margin:10px 0 0;font-weight:600"></p>
+    <p class="sub" style="margin-top:8px">It replaces the list in the CMD Cell register for these DISCOMs. It holds consumer names and phone numbers.</p>
+    <div class="actions"><button class="btn quiet" type="button" id="cmd-no">No</button><button class="btn" type="button" id="cmd-yes">Yes, send</button></div>
+  </div>
+</div>
 <div class="modal" id="pw-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pw-title">
   <form class="card" id="pw-form">
     <h2 id="pw-title">Upload password</h2>
@@ -528,7 +537,7 @@ async function afterReport(facts, bytes, pending) {
   phaseProgress('write', 1);
   download(blob, facts.name);
   say('Excel report saved to your Downloads folder: ' + facts.name, 'ok');
-  if (running.pending) say('ULA consumers awaiting acceptance: ' + int(facts.pending_count) + ' (with phone numbers). Download them with the button under the result; this list is never sent anywhere.');
+  if (running.pending) say('ULA consumers awaiting acceptance: ' + int(facts.pending_count) + ' (with phone numbers). Download them with the button under the result.');
   if (!running.sending) { finish(facts, null); return; }
   const r = running; r.uploading = true; $('#cancel').hidden = true;      // an upload under way cannot be stopped half-way
   setStep('upload', 'now'); $('#detail').textContent = 'Sending to the dashboard: see the progress card at the bottom…'; phaseProgress('upload', 0.15);
@@ -546,6 +555,7 @@ async function afterReport(facts, bytes, pending) {
     setStep('upload', 'done'); phaseProgress('upload', 1);
     if (running.tab && !running.tab.closed) running.tab.location.href = LINK; else running.openFailed = true;
     finish(facts, answer);
+    offerCmd(facts);                                    // then ask about the CMD Cell list
   } catch (e) {
     if (running !== r) return;
     setStep('upload', 'bad');
@@ -553,6 +563,44 @@ async function afterReport(facts, bytes, pending) {
     if (running.tab && !running.tab.closed) running.tab.close();
     say('CHECK: The report was saved but NOT sent to the dashboard. ' + e.message, 'err');
     finish(facts, null, e.message + (e.wrongPassword ? ' Press Create report again and type the right password.' : ''));
+  }
+}
+/* After the dashboard is updated: asks whether to send the ULA consumers awaiting acceptance to the CMD Cell. */
+function askCmd(tables) {
+  return new Promise((resolve) => {
+    const m = $('#cmd-modal'), old = document.title;
+    $('#cmd-counts').textContent = Object.keys(tables).map((d) => d + ': ' + int(tables[d].length) + ' consumers').join(' · ');
+    m.hidden = false; document.title = '● Send list to CMD Cell? · ' + old; setTimeout(() => $('#cmd-yes').focus(), 30);
+    const done = (v) => { m.hidden = true; document.title = old; $('#cmd-yes').onclick = null; $('#cmd-no').onclick = null; document.removeEventListener('keydown', esc); resolve(v); };
+    const esc = (ev) => { if (ev.key === 'Escape') done(false); };
+    document.addEventListener('keydown', esc);
+    $('#cmd-yes').onclick = () => done(true);
+    $('#cmd-no').onclick = () => done(false);
+  });
+}
+let cmdSending = false;
+async function offerCmd(facts) {
+  const tables = facts.pending_tables || {};
+  if (!Object.keys(tables).length || !password) return;
+  if (!(await askCmd(tables))) { say('The consumer list was not sent to the CMD Cell (you chose No).'); return; }
+  const box = $('#result'), note = el('p', { class: 'sub', style: 'margin:10px 2px 0', text: 'Sending the list to the CMD Cell…' });
+  box.append(note);
+  $('#create').disabled = true; cmdSending = true;
+  try {
+    const count = Object.values(tables).reduce((n, t) => n + t.length, 0);
+    say('Sending ' + int(count) + ' ULA consumers awaiting acceptance to the CMD Cell…');
+    const part = { label: 'CMD Cell list', body: JSON.stringify({ password, action: 'cmdlist', name: facts.pending_name, tables }) };
+    await uploadWithProgress(LINK, [part]);
+    const a = part.answer;
+    if (!a || typeof a.ok !== 'boolean') throw new Error('The dashboard link did not answer like the dashboard script. Deploy the new Upload.gs as a New version.');
+    if (!a.ok) throw new Error(a.error || a.message || 'The CMD Cell list was not accepted.');
+    say(a.message || 'CMD Cell list updated.', 'ok');
+    note.textContent = '✓ ' + (a.message || 'CMD Cell list updated.');
+  } catch (e) {
+    say('CHECK: The list was NOT sent to the CMD Cell. ' + e.message, 'err');
+    note.textContent = '✗ Not sent to the CMD Cell: ' + e.message;
+  } finally {
+    $('#create').disabled = false; cmdSending = false;
   }
 }
 function finish(facts, answer, sendError) {
@@ -582,7 +630,7 @@ function finishError(text) {
 }
 function unlock() { $('#create').disabled = false; $('#cancel').hidden = true; document.querySelectorAll('.drop input, .drop .x').forEach((n) => { n.disabled = false; }); $('#send').disabled = linkState()[0] !== 'good'; }
 $('#create').addEventListener('click', create);
-window.addEventListener('beforeunload', (ev) => { if (running) { ev.preventDefault(); ev.returnValue = ''; } });
+window.addEventListener('beforeunload', (ev) => { if (running || cmdSending) { ev.preventDefault(); ev.returnValue = ''; } });
 $('#cancel').addEventListener('click', () => {
   if (!running) return;
   stopWorker();

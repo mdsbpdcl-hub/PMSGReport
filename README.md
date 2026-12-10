@@ -22,8 +22,12 @@ Downloads folder, sends it to the dashboard and opens the dashboard.
 Each run also makes **PMSG_ULA_Acceptance_Pending_<date>.xlsx**: every ULA consumer whose installation
 is completed and whose acceptance is pending, with Application Number, Model, District, Circle,
 Division, Sub-Division, Consumer Number, Consumer Name, ULB/Panchayat, Mobile and Installation Status
-(one sheet per DISCOM). It holds consumer details, so the page offers it as a download button only;
-it is never sent to the dashboard or anywhere else.
+(one sheet per DISCOM). It holds consumer details, so the page offers it as a download button only.
+
+After the dashboard is updated, the page asks **"Do you want to send the pending consumer acceptance
+list to the CMD Cell?"**. On **Yes**, the list replaces the SBPDCL and/or NBPDCL tabs of the CMD Cell
+register (a Google Sheet named in Upload.gs), only for the DISCOMs whose file was given. On **No**,
+nothing is sent. It never goes to the dashboard's database.
 
 ## Progress while sending
 

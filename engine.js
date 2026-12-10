@@ -78,12 +78,13 @@ def _run():
             "as_of": as_of.strftime("%d %b %Y") if as_of else "", "sheets": list(facts.get("sheets") or []),
             "warnings": list(facts.get("warnings") or []), "ula": int(sum((facts.get("ula_left_out") or {}).values())),
             "pending_path": facts.get("pending_path") or "", "pending_name": (facts.get("pending_path") or "").rsplit("/", 1)[-1],
-            "pending_count": int(facts.get("pending_count") or 0)}
+            "pending_count": int(facts.get("pending_count") or 0),
+            "pending_tables": facts.get("pending_tables") or {}}
 json.dumps(_run())
 `));
     if (!answer.ok) { self.postMessage({ type: 'error', text: answer.error }); return; }
     const bytes = py.FS.readFile(answer.path);
-    // the ULA consumer list (names and phone numbers): handed to the page for download only, never sent anywhere
+    // the ULA consumer list (names and phone numbers): handed to the page; sent only to the CMD Cell, and only on Yes
     const pending = answer.pending_path ? py.FS.readFile(answer.pending_path) : null;
     self.postMessage({ type: 'done', facts: answer, bytes, pending }, pending ? [bytes.buffer, pending.buffer] : [bytes.buffer]);
   } catch (e) {

@@ -83,7 +83,7 @@ from collections import Counter, defaultdict
 from xml.sax.saxutils import escape
 
 APP_NAME = "PM Surya Ghar Report Maker"
-APP_VERSION = "3.2"
+APP_VERSION = "3.3"
 
 # ----------------------------------------------------------------------------
 # FIXED DASHBOARD SETTINGS  (fill these in once; then nobody has to type them in the app)
@@ -1705,7 +1705,11 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
     facts["sheets"] = [sh.name for sh in sheets]
     facts["pending_path"] = pending_path
     facts["pending_count"] = len(facts.get("ula_pending") or [])
-    facts.pop("ula_pending", None)                # consumer details stay out of facts (and out of anything sent)
+    # for the CMD Cell register: only the DISCOMs whose export was given, so a one-DISCOM run never empties the other's list
+    given = [label for label, _ in inputs]
+    facts["pending_tables"] = ({d: t for d, t in ula_pending_tables(facts["ula_pending"]).items() if d in given}
+                               if pending_path else {})
+    facts.pop("ula_pending", None)
     for row in rows:                              # data checks are reported here, not in the workbook
         if row[0] == "check" and row[1] == "Bihar":
             log(f"Data check: {row[8]}: {indian(row[12])} applications")
@@ -1715,7 +1719,7 @@ def make_report(sbpdcl, nbpdcl, out_dir, targets_path=None, progress=None, log=N
     log(f"Saved {os.path.basename(path)}: {len(sheets)} sheets ({', '.join(facts['sheets'])})")
     if pending_path:
         log(f"Saved {os.path.basename(pending_path)}: {indian(facts['pending_count'])} ULA consumers with installation completed "
-            "and consumer acceptance pending. It holds consumer details and phone numbers: it stays on this computer and is never sent.")
+            "and consumer acceptance pending. It holds consumer details and phone numbers: it is sent to the CMD Cell only if you say yes.")
     elif pending_problem:
         facts["warnings"].append("The list of ULA consumers awaiting acceptance was not saved: " + pending_problem)
         log("CHECK: " + facts["warnings"][-1])
@@ -1728,16 +1732,24 @@ ULA_PENDING_HEADS = ["Application Number", "Model", "District", "Circle Name", "
                      "Consumer Number", "Consumer Name", "ULB/Panchayat Name", "Mobile (Masked)", "Installation Status"]
 
 
+def ula_pending_tables(rows):
+    """The consumer list per DISCOM, sorted by District, Circle, Division, Sub-Division and application: {discom: [[11 texts]]}."""
+    return {d: sorted(([str(v) for v in r[1:]] for r in rows if r[0] == d), key=lambda r: (r[2], r[3], r[4], r[5], r[0]))
+            for d in ("SBPDCL", "NBPDCL")}
+
+
 def write_ula_pending(rows, as_of, out_dir):
     """PMSG_ULA_Acceptance_Pending_<date>.xlsx: one sheet per DISCOM, one line per consumer whose ULA installation
-    is completed and whose acceptance is pending. Holds consumer details, so it is only saved, never uploaded."""
+    is completed and whose acceptance is pending. Holds consumer details: it is saved on this computer and is sent
+    only to the CMD Cell register, and only when the person says yes."""
     sheets = []
+    tables = ula_pending_tables(rows)
     for d in ("SBPDCL", "NBPDCL"):
         sh = Sheet(d)
         sh.widths = [28, 9, 16, 16, 20, 22, 16, 26, 22, 14, 46]
         sh.add(*[c(h, "h") for h in ULA_PENDING_HEADS])
         sh.heights[1] = 34
-        mine = sorted((r[1:] for r in rows if r[0] == d), key=lambda r: (r[2], r[3], r[4], r[5], r[0]))
+        mine = tables[d]
         for r in mine:
             sh.add(*[c(v, "t") for v in r])
         if mine:
@@ -1822,6 +1834,25 @@ def test_dashboard(link, password):
         raise UserError("No upload password was given (the one set in Upload.gs).")
     answer = dashboard_call(link, {"password": password, "action": "check"}, timeout=60)
     return "Connected to the dashboard."
+
+
+def send_cmd_list(link, password, tables, name, log=None):
+    """Sends the ULA consumers awaiting acceptance to the CMD Cell register (through the dashboard's script).
+    tables: {discom: [[11 texts]]} for the DISCOMs of this run. Returns the script's answer."""
+    log = log or (lambda msg: None)
+    state, text = check_dashboard_link(link)
+    if state != "ok":
+        raise UserError(text)
+    if not password:
+        raise UserError("No upload password was given (the one set in Upload.gs).")
+    if not tables:
+        raise UserError("There is no list of ULA consumers awaiting acceptance to send.")
+    count = sum(len(t) for t in tables.values())
+    log(f"Sending {indian(count)} ULA consumers awaiting acceptance to the CMD Cell ("
+        + ", ".join(f"{d} {indian(len(t))}" for d, t in tables.items()) + ")…")
+    answer = dashboard_call(link, {"password": password, "action": "cmdlist", "name": name, "tables": tables})
+    log(answer.get("message") or "CMD Cell list updated.")
+    return answer
 
 
 def upload_report(link, password, path, log=None):
@@ -2406,6 +2437,7 @@ def run_gui():
         excel_btn.configure(state="disabled")
         set_running(True)
         say(f"{APP_NAME} {APP_VERSION}")
+        job["send"] = send
         threading.Thread(target=worker, args=((sb, nb, out, tg), send), daemon=True).start()
 
     def cancel():
@@ -2427,6 +2459,30 @@ def run_gui():
         root.after(150, lambda: box.see("end"))    # the banner takes room from the log: keep its last lines in view
         if os.path.isdir(var["out"].get().strip()):
             folder_btn.configure(state="normal")
+
+    def offer_cmd(facts):
+        """After the dashboard is updated: asks whether to send the consumer list to the CMD Cell."""
+        tables, link, password = facts["pending_tables"], job["send"][0], job["send"][1]
+        counts = "\n".join(f"{d}: {indian(len(t))} consumers" for d, t in tables.items())
+        if not messagebox.askyesno(APP_NAME, "Do you want to send the pending consumer acceptance list to the CMD Cell?\n\n"
+                                   + counts + "\n\nThis replaces the list in the CMD Cell register for "
+                                   + " and ".join(tables) + ". It holds consumer names and phone numbers."):
+            say("The consumer list was not sent to the CMD Cell (you chose No).")
+            return
+        name = os.path.basename(facts.get("pending_path") or "")
+        set_running(True)
+        stop_btn.configure(state="disabled")           # a list being written cannot be stopped half-way
+        detail.configure(text="Sending the list to the CMD Cell…")
+
+        def run():
+            try:
+                answer = send_cmd_list(link, password, tables, name, lambda m: q.put(("log", m)))
+                q.put(("cmdsent", True, answer.get("message") or "CMD Cell list updated."))
+            except UserError as exc:
+                q.put(("cmdsent", False, str(exc)))
+            except Exception as exc:  # noqa: BLE001
+                q.put(("cmdsent", False, f"Unexpected problem: {exc}"))
+        threading.Thread(target=run, daemon=True).start()
 
     def poll():
         try:
@@ -2471,7 +2527,7 @@ def run_gui():
                     text += f"\nRegular applications in the main sheets  ·  {indian(ula)} ULA rows in the Ula_ sheets"
                     if facts.get("pending_path"):
                         text += (f"\nAlso saved: {os.path.basename(facts['pending_path'])}  ·  {indian(facts.get('pending_count', 0))} ULA consumers"
-                                 " awaiting acceptance (with phone numbers; kept on this computer only)")
+                                 " awaiting acceptance (with phone numbers)")
                     checks_found = len(facts["warnings"])
                     if checks_found:
                         text += f"\n{checks_found} point{'s' if checks_found > 1 else ''} to check: see the yellow lines in the log"
@@ -2493,6 +2549,18 @@ def run_gui():
                     excel_btn.configure(state="normal")
                     if isinstance(sent, dict):
                         webbrowser.open(var["dashboard"].get().strip())
+                        if facts.get("pending_tables") and job.get("send"):
+                            root.after(600, lambda f=facts: offer_cmd(f))
+                elif msg[0] == "cmdsent":
+                    job["running"] = False
+                    set_running(False)
+                    if msg[1]:
+                        detail.configure(text="Done. CMD Cell list updated.")
+                        messagebox.showinfo(APP_NAME, msg[2])
+                    else:
+                        say("CHECK: The list was NOT sent to the CMD Cell. " + msg[2])
+                        detail.configure(text="The list was not sent to the CMD Cell.")
+                        messagebox.showwarning(APP_NAME, "The list was not sent to the CMD Cell.\n\n" + msg[2])
                 elif msg[0] == "cancelled":
                     say("STOPPED: cancelled. No report was written.")
                     detail.configure(text="Cancelled.")
@@ -2539,6 +2607,8 @@ def main():
                     help="upload password (or set PMSG_UPLOAD_PASSWORD; default: the built-in password)")
     ap.add_argument("--no-upload", action="store_true", help="only save the Excel file, do not send it to the dashboard")
     ap.add_argument("--no-open", action="store_true", help="with --dashboard: do not open the browser afterwards")
+    ap.add_argument("--send-cmd", action="store_true",
+                    help="with --dashboard: also send the ULA consumers awaiting acceptance to the CMD Cell register")
     args = ap.parse_args()
     if not (args.sbpdcl or args.nbpdcl):
         run_gui()
@@ -2552,7 +2622,7 @@ def main():
             print(f"  {msg}")
 
     try:
-        path, _ = make_report(args.sbpdcl, args.nbpdcl, args.out or "pmsg_report", args.targets, progress, print)
+        path, facts = make_report(args.sbpdcl, args.nbpdcl, args.out or "pmsg_report", args.targets, progress, print)
     except UserError as exc:
         sys.exit("STOPPED: " + str(exc))
     if args.dashboard and not args.no_upload:
@@ -2563,6 +2633,11 @@ def main():
             upload_report(args.dashboard, args.password, path, print)
         except UserError as exc:
             sys.exit("The report was saved but NOT sent to the dashboard: " + str(exc))
+        if args.send_cmd and facts.get("pending_tables"):
+            try:
+                send_cmd_list(args.dashboard, args.password, facts["pending_tables"], os.path.basename(facts["pending_path"]), print)
+            except UserError as exc:
+                print("The list was NOT sent to the CMD Cell: " + str(exc))
         if not args.no_open:
             webbrowser.open(args.dashboard.strip())
 
